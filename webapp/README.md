@@ -25,11 +25,16 @@ thickness = λ · ln(I₀ / I)
   **Esc** cancels
 - **Click a circle** (or its row in the list) to set the reference I₀; I₀ is
   red, measured ROIs light blue, with live thickness labels
+- **Fix I₀ for all images**: the current image's I₀ becomes the reference for
+  every image (including ones added later), so images without an empty hole
+  can still be measured. Click **Unfix I₀** to go back to per-image I₀. Only
+  meaningful for images with the same exposure and file format
 - Per-ROI delete (×), delete last, delete all
 - Average ice thickness for the current image plus a per-image summary
 - One CSV for all images: `image, ROI index, I0/I label, lambda value,
-  ice thickness value, mean intensity, center x, center y, radius`, followed
-  by a per-image summary block
+  ice thickness value, mean intensity, center x, center y, radius,
+  I0 mean intensity`, followed by the fixed I₀ (if used) and a per-image
+  summary block
 - PNG / JPG / BMP / WebP / TIFF (8/16/32-bit, integer or float, little- or
   big-endian, uncompressed, LZW, PackBits, deflate — via vendored
   [UTIF.js] + [pako], fully offline)

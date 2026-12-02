@@ -268,6 +268,51 @@ const appCode = fs.readFileSync(path.join(WEB, "app.js"), "utf8");
     registry.exportStatus.textContent.indexOf("2 image") >= 0,
     registry.exportStatus.textContent);
 
+  // ---- Fixed I0: image 1's reference applied to every image ----
+  run("setActive(state.images[0].id)");
+  check("Fix I0 button enabled when the image has an I0", !registry.fixI0Btn.disabled);
+  registry.fixI0Btn.dispatch("click", {});
+  const fixedMean = run("state.fixedI0 && state.fixedI0.mean");
+  check("Fix I0 captures image 1's I0 mean",
+    fixedMean === run("state.images[0].rois[0].mean"), String(fixedMean));
+  check("button switches to Unfix", registry.fixI0Btn.textContent.indexOf("Unfix") === 0,
+    registry.fixI0Btn.textContent);
+  check("fixed I0 info is shown",
+    !registry.fixedI0Info.classList.contains("hidden") &&
+    registry.fixedI0Info.textContent.indexOf("real_3ice.tif") >= 0,
+    registry.fixedI0Info.textContent);
+  const thFix1 = JSON.parse(run("JSON.stringify(state.thicknesses)"));
+  check("image 1: source ROI stays the reference",
+    thFix1[0] === null && thFix1.slice(1).every((t) => t !== null));
+
+  run("setActive(state.images[1].id)");
+  const thFix2 = JSON.parse(run("JSON.stringify(state.thicknesses)"));
+  const means2 = JSON.parse(run("JSON.stringify(state.rois.map(function(r){return r.mean;}))"));
+  check("image 2: all 7 ROIs measured against the fixed I0",
+    thFix2.length === 7 && thFix2.every((t, i) =>
+      Math.abs(t - 350 * Math.log(fixedMean / means2[i])) < 1e-9),
+    JSON.stringify(thFix2));
+  run("setI0(3)");
+  check("per-image I0 clicks are ignored while fixed", run("state.i0") === 0);
+
+  createdBlobs.length = 0;
+  registry.exportBtn.dispatch("click", {});
+  const csvFix = createdBlobs[0] ? createdBlobs[0].text : "";
+  const rowsFix = csvFix.split("\r\n");
+  const synthRows = rowsFix.filter((l) => /^synth_holes\.tif,\d+,I0?,/.test(l));
+  check("CSV: image 2 rows are all I and carry the fixed I0",
+    synthRows.length === 7 && synthRows.every((l) =>
+      l.split(",")[2] === "I" && l.split(",")[9] === fixedMean.toFixed(2)),
+    synthRows[0]);
+  check("CSV records the fixed I0 source",
+    rowsFix.some((l) => l.indexOf("fixed I0," + fixedMean.toFixed(2) + ",from real_3ice.tif ROI 1") === 0));
+  check("CSV summary counts 7 measured ROIs on image 2", /synth_holes\.tif,7,/.test(csvFix));
+
+  registry.fixI0Btn.dispatch("click", {});
+  check("Unfix restores per-image I0", run("state.fixedI0") === null &&
+    JSON.parse(run("JSON.stringify(state.thicknesses)"))[0] === null);
+  check("fixed I0 info hidden after unfix", registry.fixedI0Info.classList.contains("hidden"));
+
   // ---- removing images ----
   run("removeImage(state.images[0].id)");
   check("removing an image leaves 1", run("state.images.length") === 1);

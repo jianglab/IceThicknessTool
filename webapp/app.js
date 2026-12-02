@@ -39,6 +39,9 @@ const state = {
   lam300: 350,
   lam200: 300,
   voltage: 300,
+  // Fixed I0: one reference shared by every image, or null for per-image I0.
+  // { mean, roi (the source ROI object), name (source image), index }
+  fixedI0: null,
 };
 
 const MIN_SCALE = 0.02;
@@ -364,6 +367,7 @@ function resetWorkspace() {
   state.display = null;
   state.rois = [];
   state.i0 = null;
+  state.fixedI0 = null;
   state.thicknesses = [];
   state.draw = null;
   state.pan = null;
@@ -465,7 +469,7 @@ function render() {
 
   // committed ROIs
   for (let i = 0; i < state.rois.length; i++) {
-    drawCircle(state.rois[i], i, i === state.i0, false);
+    drawCircle(state.rois[i], i, isRefRoi(state.rois, state.i0, i), false);
   }
   // ROI being dragged
   if (state.draw) drawCircle(state.draw, -1, false, true);
@@ -484,7 +488,7 @@ function drawCircle(roi, idx, isI0, isTemp) {
   ctx.stroke();
   ctx.setLineDash([]);
 
-  if (!isTemp && !isI0 && idx >= 0 && state.i0 !== null && state.thicknesses.length) {
+  if (!isTemp && !isI0 && idx >= 0 && state.thicknesses.length) {
     const t = state.thicknesses[idx];
     if (t !== undefined && t !== null) {
       ctx.font = "bold 12px 'Segoe UI', system-ui, sans-serif";
@@ -503,16 +507,30 @@ function roiMean(cx, cy, r) {
   return HD.roiMeanIn(state.gray, state.width, state.height, cx, cy, r);
 }
 
+/* The reference intensity for an image: the fixed I0 when it is on,
+ * otherwise the image's own I0 ROI. null when there is none. */
+function referenceMean(rec) {
+  if (state.fixedI0) return state.fixedI0.mean;
+  const i0 = rec.i0;
+  return i0 === null || i0 === undefined || !rec.rois[i0] ? null : rec.rois[i0].mean;
+}
+
+/* Is ROI idx the reference itself (drawn red, no thickness)? With a fixed
+ * I0 only its source ROI is; otherwise the image's own I0. */
+function isRefRoi(rois, i0, idx) {
+  if (state.fixedI0) return rois[idx] === state.fixedI0.roi;
+  return idx === i0;
+}
+
 function thicknessesFor(rec) {
   const rois = rec.rois;
-  const i0 = rec.i0;
-  if (i0 === null || i0 === undefined || !rois[i0]) {
+  const I0 = referenceMean(rec);
+  if (I0 === null) {
     return new Array(rois.length).fill(null);
   }
-  const I0 = rois[i0].mean;
   const lam = currentLambda();
   return rois.map((roi, idx) => {
-    if (idx === i0) return null;
+    if (isRefRoi(rois, rec.i0, idx)) return null;
     if (!(I0 > 0)) return null;
     if (roi.mean > 0) return lam * Math.log(I0 / roi.mean);
     if (roi.mean === 0) return Infinity;
@@ -524,11 +542,11 @@ function thicknessesFor(rec) {
  * stays correct when lambda/voltage changes (including for images that are
  * not currently active). */
 function averageThickness(rec) {
-  if (!rec || rec.i0 === null || rec.i0 === undefined) return null;
+  if (!rec || referenceMean(rec) === null) return null;
   const th = thicknessesFor(rec);
   let sum = 0, n = 0;
-  th.forEach((t, i) => {
-    if (i !== rec.i0 && t !== null && t !== undefined && t !== Infinity && isFinite(t)) {
+  th.forEach((t) => {
+    if (t !== null && t !== undefined && t !== Infinity && isFinite(t)) {
       sum += t;
       n++;
     }
@@ -566,6 +584,7 @@ function recompute() {
     : [];
   syncActive();
   updateRoiList();
+  updateFixedI0();
   updateAverage();
   updateAllImages();
   updateThumbs();
@@ -603,13 +622,16 @@ function updateRoiList() {
     return;
   }
   state.rois.forEach((roi, idx) => {
+    const isRef = isRefRoi(state.rois, state.i0, idx);
     const row = document.createElement("div");
-    row.className = "roi-row" + (idx === state.i0 ? " is-i0" : "");
-    row.title = "Click to set as reference I\u2080";
+    row.className = "roi-row" + (isRef ? " is-i0" : "");
+    row.title = state.fixedI0
+      ? "I\u2080 is fixed for all images \u2014 click \u201cUnfix I\u2080\u201d to choose another"
+      : "Click to set as reference I\u2080";
 
     const name = document.createElement("span");
     name.className = "roi-name";
-    name.textContent = "ROI " + (idx + 1) + (idx === state.i0 ? " (I\u2080)" : "");
+    name.textContent = "ROI " + (idx + 1) + (isRef ? " (I\u2080)" : "");
 
     const mean = document.createElement("span");
     mean.className = "roi-mean";
@@ -617,7 +639,7 @@ function updateRoiList() {
 
     const th = document.createElement("span");
     th.className = "roi-th";
-    if (idx !== state.i0 && state.thicknesses[idx] !== undefined) {
+    if (!isRef && state.thicknesses[idx] !== undefined) {
       const t = state.thicknesses[idx];
       th.textContent = t === null ? "—" : t === Infinity ? "∞" : t.toFixed(1) + " nm";
     }
@@ -637,10 +659,39 @@ function updateRoiList() {
   });
 }
 
+function updateFixedI0() {
+  const btn = $("fixI0Btn");
+  const info = $("fixedI0Info");
+  const f = state.fixedI0;
+  btn.textContent = f ? "Unfix I₀" : "Fix I₀ for all images";
+  btn.classList.toggle("active", !!f);
+  btn.disabled = !f && (!activeRec() || state.i0 === null || !state.rois[state.i0]);
+  if (!f) {
+    info.textContent = "";
+    info.classList.add("hidden");
+    return;
+  }
+  info.classList.remove("hidden");
+  info.textContent = "Fixed I₀ = " + f.mean.toFixed(2) + " (" + f.name +
+    ", ROI " + f.index + ") — used as the reference for every image.";
+}
+
+function toggleFixedI0() {
+  if (state.fixedI0) {
+    state.fixedI0 = null;
+  } else {
+    const rec = activeRec();
+    const roi = rec && state.i0 !== null ? state.rois[state.i0] : null;
+    if (!roi) return;
+    state.fixedI0 = { mean: roi.mean, roi, name: rec.name, index: state.i0 + 1 };
+  }
+  recompute();
+}
+
 function updateAverage() {
   const el = $("avgValue");
   const rec = activeRec();
-  if (!rec || state.i0 === null) { el.textContent = "—"; return; }
+  if (!rec || referenceMean(rec) === null) { el.textContent = "—"; return; }
   const avg = averageThickness(rec);
   el.textContent = avg === null ? "—" : avg.toFixed(2) + " nm";
 }
@@ -657,7 +708,7 @@ function updateAllImages() {
     name.title = rec.name;
     const val = document.createElement("b");
     const avg = averageThickness(rec);
-    val.textContent = rec.i0 === null || rec.i0 === undefined
+    val.textContent = referenceMean(rec) === null
       ? rec.rois.length + " ROI"
       : (avg === null ? "no result" : avg.toFixed(2) + " nm");
     row.append(name, val);
@@ -715,7 +766,7 @@ function drawThumb(cv, rec) {
   rec.rois.forEach((roi, i) => {
     c.beginPath();
     c.arc(dx + roi.cx * s, dy + roi.cy * s, Math.max(roi.r * s, 1.5), 0, Math.PI * 2);
-    c.strokeStyle = i === rec.i0 ? I0_COLOR : ROI_COLOR;
+    c.strokeStyle = isRefRoi(rec.rois, rec.i0, i) ? I0_COLOR : ROI_COLOR;
     c.lineWidth = 1.5;
     c.stroke();
   });
@@ -727,6 +778,10 @@ function drawThumb(cv, rec) {
 
 function setI0(idx) {
   if (idx < 0 || idx >= state.rois.length) return;
+  if (state.fixedI0) {
+    setStatus("I₀ is fixed for all images. Click “Unfix I₀” to pick a different reference.");
+    return;
+  }
   state.i0 = idx;
   recompute();
 }
@@ -855,6 +910,7 @@ $("fileInput").addEventListener("change", (e) => {
   e.target.value = "";
 });
 $("fitBtn").addEventListener("click", () => fitView());
+$("fixI0Btn").addEventListener("click", () => toggleFixedI0());
 
 $("deleteLastBtn").addEventListener("click", () => {
   if (!state.rois.length) return;
@@ -927,26 +983,27 @@ $("exportBtn").addEventListener("click", () => {
 
   const rows = [[
     "image", "ROI index", "I0/I label", "lambda value", "ice thickness value",
-    "mean intensity", "center x", "center y", "radius",
+    "mean intensity", "center x", "center y", "radius", "I0 mean intensity",
   ]];
   const summary = [];
   let exported = 0;
 
   state.images.forEach((rec) => {
-    if (!rec.rois.length || rec.i0 === null || rec.i0 === undefined) return;
+    const I0 = referenceMean(rec);
+    if (!rec.rois.length || I0 === null) return;
     const th = thicknessesFor(rec);
     rec.rois.forEach((roi, idx) => {
-      const isI0 = idx === rec.i0;
+      const isI0 = isRefRoi(rec.rois, rec.i0, idx);
       const t = th[idx];
       const thickness = !isI0 && t !== null && t !== undefined && t !== Infinity && isFinite(t)
         ? t.toFixed(4) : "";
       rows.push([
         rec.name, idx + 1, isI0 ? "I0" : "I", lam, thickness,
-        roi.mean.toFixed(2), roi.cx, roi.cy, roi.r,
+        roi.mean.toFixed(2), roi.cx, roi.cy, roi.r, I0.toFixed(2),
       ]);
     });
     const avg = averageThickness(rec);
-    const measured = thicknessesFor(rec).filter((t, i) => i !== rec.i0 && t !== null &&
+    const measured = th.filter((t) => t !== null &&
       t !== undefined && t !== Infinity && isFinite(t)).length;
     summary.push([rec.name, measured, avg === null ? "" : avg.toFixed(2)]);
     exported++;
@@ -959,6 +1016,11 @@ $("exportBtn").addEventListener("click", () => {
   }
 
   const lines = rows.map((r) => r.map(csvField).join(","));
+  if (state.fixedI0) {
+    lines.push("");
+    lines.push(["fixed I0", state.fixedI0.mean.toFixed(2), "from " + state.fixedI0.name +
+      " ROI " + state.fixedI0.index].map(csvField).join(","));
+  }
   lines.push("");
   lines.push(["image", "measured ROIs", "average thickness (nm)"].map(csvField).join(","));
   summary.forEach((r) => lines.push(r.map(csvField).join(",")));

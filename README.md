@@ -19,6 +19,8 @@ never leave your computer.**
   reference I₀, results and zoom/pan
 - **Right-drag** draws an ROI · **left-drag** pans · **wheel** zooms ·
   **click a circle** to make it the reference I₀
+- **Fix I₀ for all images**: use one image's I₀ as the reference for every
+  image, e.g. when the other images have no empty hole
 - PNG / JPG / BMP / WebP / TIFF (8/16/32-bit, integer or float, LZW, deflate,
   PackBits); TIFF ROI means are computed from the raw 16-bit/float data
 - Warns when the image is clipped at its maximum (a saturated hole is not a
